@@ -51,3 +51,44 @@
   - Created **PUBLIC** GitHub repository `prashantkumar564t-sudo/delta-demo-chain-preserver` and pushed `main`.
   - Provisioned `APPS_SCRIPT_URL` and `APPS_SCRIPT_AUTH_TOKEN` via `gh secret set` stdin pipe (zero secret values printed).
 - **Next Step:** Paste `apps_script/trigger_shifts.gs` into `script.google.com`, set Script Properties (`GITHUB_TOKEN`, `GITHUB_OWNER`, `GITHUB_REPO`), run `testTwoMinuteSmokeRun()`, verify `.parquet.gz` in Google Drive, and run `setupFourIstTriggers()`.
+
+## 2026-11-29 — Step 6: `clasp` Deployment & End-to-End GitHub → Drive Smoke Verification
+- **Status:** Complete (Pipeline Verified End-to-End; 1-time browser OAuth + `setupFourIstTriggers()` pending)
+- **Summary:**
+  - Configured `apps_script/appsscript.json` (`timeZone: "Asia/Kolkata"`, `exceptionLogging: "STACKDRIVER"`, `runtimeVersion: "V8"`) and added `.clasprc.json` to `.gitignore`.
+  - Created & pushed standalone Apps Script project `Delta Demo Chain 4-Shift Dispatcher` via `clasp create` + `clasp push --force` (`scriptId: 1QrrKy13Z2pVdN38f0mF4xccfbxyqnrYEJ-tWizt5VEO6y8Afw_ZXEVbf`).
+  - Triggered live 2-minute GitHub Actions smoke test (`run 46238601526` on `prashantkumar564t-sudo/delta-demo-chain-preserver`):
+    - Status: **`completed / success`** in `1m56s` (`ruff` + `pytest` + 3 polls = `1884` rows: `1080` BTC + `804` ETH, DuckDB `PASS`, uploaded `88.88 KB` b64 -> `HTTP 200`).
+    - Verified via `rclone` that `demo_option_chain/demo_btc_eth_chain_20261129_1304_IST.parquet` landed in `gdrive:00_MASTER_WORKSPACE/demo_option_chain/`.
+- **Next Step:** Open the Apps Script URL, set Script Properties (`GITHUB_TOKEN`, `GITHUB_OWNER`, `GITHUB_REPO`), grant one-time OAuth consent, and run `setupFourIstTriggers()` once.
+
+## 2026-11-29 — Step 7: Production Go-Live Verified (Apps Script → GitHub Actions → Google Drive)
+- **Status:** LIVE IN PRODUCTION
+- **Summary:**
+  - Confirmed live Apps Script `HTTP 204` `workflow_dispatch` trigger at `13:48:51 IST` (`08:18:51 UTC`).
+  - Verified GitHub Actions Run `46241998891` (`Demo Chain Dispatch Collector`) -> **`completed / success`** in `2m19s`.
+  - Verified via `rclone lsl gdrive:00_MASTER_WORKSPACE/demo_option_chain` that both files are present in Google Drive:
+    - `demo_btc_eth_chain_20261129_1349_IST.parquet` (`79,834` bytes, `2026-11-29 13:51:03`)
+    - `demo_btc_eth_chain_20261129_1304_IST.parquet` (`75,790` bytes, `2026-11-29 13:06:03`)
+- **Next Step:** 24x7 automated 4-shift collection (`05:30`, `11:30`, `17:00`, `23:30 IST` × `300 minutes`) is live; monitor `demo_option_chain` in Google Drive.
+
+## 2026-11-29 — Step 8: Automated 15-Minute Google Drive Watcher & Audit Engine
+- **Status:** Complete & Verified Live
+- **Summary:**
+  - Implemented [check_drive_shifts.py](file:///D:/00_WORKSPACE/01_PROJECTS/crypto_quant/delta-demo-chain-preserver/scripts/check_drive_shifts.py):
+    - Lists `.parquet` files in `gdrive:00_MASTER_WORKSPACE/demo_option_chain` via `rclone lsjson` with timeout handling.
+    - Tracks state in `logs/drive_monitor_state.json` to prevent redundant downloads or analysis.
+    - Downloads unseen files one-by-one to local temp (`%TEMP%\delta_chain_monitor_tmp`), executes in-memory DuckDB audit (schema, rows, distinct minutes, IST time range, BTC/ETH underlyings, 9 expiries, and 10 critical non-null columns).
+    - Appends records to human-readable `logs/drive_monitor.log` and machine-readable `logs/drive_monitor.jsonl`.
+    - **Immediately deletes local temporary `.parquet` files** in `try...finally` after audit, keeping Google Drive remote files 100% untouched.
+  - Implemented [watch_drive_15m.py](file:///D:/00_WORKSPACE/01_PROJECTS/crypto_quant/delta-demo-chain-preserver/scripts/watch_drive_15m.py):
+    - Ultra-lightweight watcher with cooperative file locking (`logs/watch_drive.lock` with 15-minute stale guard).
+    - Queries remote Drive filenames: if 0 new files are pending, exits cleanly with code `0` in `< 4s` without downloading or running heavy DuckDB analysis.
+    - If new shift files are found, automatically invokes `check_drive_shifts.py`.
+  - Registered Windows Scheduled Task **`DeltaDemoChainMonitor_15m`**:
+    - Runs every `15` minutes (`PT15M`) silently in background via `.venv\Scripts\pythonw.exe`.
+    - Verified live test via `Start-ScheduledTask`: `State: Ready`, `LastTaskResult: 0`, Next run scheduled.
+  - **Audit Verification of Initial Dumps:**
+    - `demo_btc_eth_chain_20261129_1304_IST.parquet` (`75,790` bytes): 1,884 rows, 3 minutes, 9 expiries, 0 critical nulls -> `PASS`.
+    - `demo_btc_eth_chain_20261129_1349_IST.parquet` (`79,834` bytes): 1,884 rows, 3 minutes, 9 expiries, 0 critical nulls -> `PASS`.
+- **Operational Rule:** `backtest` / `pihux-quant` remains strictly **ON HOLD**.

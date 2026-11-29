@@ -69,9 +69,8 @@ gh workflow run demo_chain_dispatch.yml -f duration_minutes=2 -f shift_label=smo
 ## 5. Google Apps Script 4-Shift Dispatcher Setup (`trigger_shifts.gs`)
 To avoid GitHub Actions `schedule: cron` delays, dispatch shifts via Google Apps Script:
 
-1. Open [script.google.com](https://script.google.com/) and create a **New Project** (e.g., `Delta-Demo-Chain-Dispatcher`).
-2. Paste the entire contents of `apps_script/trigger_shifts.gs` into `Code.gs` and save.
-3. Open **Project Settings (gear icon) → Script Properties → Add script property** and set:
+1. Open the deployed Apps Script project directly: [Delta Demo Chain 4-Shift Dispatcher](https://script.google.com/d/1QrrKy13Z2pVdN38f0mF4xccfbxyqnrYEJ-tWizt5VEO6y8Afw_ZXEVbf/edit) (already pushed via `clasp` with `Asia/Kolkata` timezone).
+2. Open **Project Settings (gear icon) → Script Properties → Add script property** and set:
    - `GITHUB_TOKEN`: Fine-grained GitHub PAT with **Actions (Read & Write)** permission on `delta-demo-chain-preserver`.
    - `GITHUB_OWNER`: Your GitHub username (e.g., `prashantkumar564t-sudo`).
    - `GITHUB_REPO`: `delta-demo-chain-preserver`.
@@ -81,7 +80,41 @@ To avoid GitHub Actions `schedule: cron` delays, dispatch shifts via Google Apps
 
 ---
 
-## 6. Troubleshooting
+## 6. Local 15-Minute Google Drive Watcher & Automated Audit
+To monitor new shift dumps landing in Google Drive without manual inspection, a background watcher runs on Windows:
+
+### 6.1 Scripts & Log Locations
+- **Watcher Entrypoint:** [scripts/watch_drive_15m.py](file:///D:/00_WORKSPACE/01_PROJECTS/crypto_quant/delta-demo-chain-preserver/scripts/watch_drive_15m.py)
+- **Audit Engine:** [scripts/check_drive_shifts.py](file:///D:/00_WORKSPACE/01_PROJECTS/crypto_quant/delta-demo-chain-preserver/scripts/check_drive_shifts.py)
+- **State Tracker:** `logs/drive_monitor_state.json`
+- **Audit Logs:** `logs/drive_monitor.log` & `logs/drive_monitor.jsonl`
+- **Watcher Log:** `logs/drive_watcher.log`
+
+### 6.2 Manual CLI Usage
+```powershell
+# Fast check (clean exit 0 in < 4s if no new files)
+uv run python scripts/watch_drive_15m.py
+
+# Force re-audit of all Google Drive files
+uv run python scripts/check_drive_shifts.py --force
+
+# Dry-run audit check
+uv run python scripts/check_drive_shifts.py --dry-run
+```
+
+### 6.3 Windows Scheduled Task (`DeltaDemoChainMonitor_15m`)
+The watcher is registered in Windows Task Scheduler:
+```powershell
+# Inspect task status and next run time
+Get-ScheduledTask -TaskName "DeltaDemoChainMonitor_15m" | Get-ScheduledTaskInfo
+
+# Trigger manual run of scheduled task
+Start-ScheduledTask -TaskName "DeltaDemoChainMonitor_15m"
+```
+
+---
+
+## 7. Troubleshooting
 - **Apps Script 302 / HTML Response:** `script.google.com` redirects POSTs or returns an HTML login page if deployment access is not set to **"Anyone"**. Ensure the Web App is deployed as *Execute as: Me* and *Who has access: Anyone*.
 - **Empty Parquet / 0 Rows:** Verify `GET https://cdn-ind.testnet.deltaex.org/v2/tickers` is reachable and returns `call_options` / `put_options` for `BTC` and `ETH`.
 - **Shift Interrupted / Timeout:** Check `try...finally` flush logs; partial Parquet files are still written to `data/` and uploaded before job exit.

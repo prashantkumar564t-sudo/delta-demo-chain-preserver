@@ -12,6 +12,8 @@ service_account*.json
 *.pem
 *.key
 *.token
+.clasprc.json
+logs/
 __pycache__/
 *.py[cod]
 .venv/
