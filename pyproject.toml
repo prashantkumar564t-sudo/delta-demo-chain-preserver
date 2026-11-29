@@ -1,0 +1,19 @@
+[project]
+name = "delta-demo-chain-preserver"
+version = "0.1.0"
+requires-python = ">=3.11"
+dependencies = [
+    "duckdb>=2.0.1",
+    "pyarrow>=26.0.1",
+    "requests>=2.34.2",
+    "tzdata>=2026.6",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "ruff>=0.17.6",
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]

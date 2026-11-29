@@ -1,0 +1,54 @@
+name: Demo Chain Dispatch Collector
+
+on:
+  workflow_dispatch:
+    inputs:
+      duration_minutes:
+        description: 'Collection duration in minutes (default 300; use 2 for smoke test)'
+        required: false
+        default: '300'
+        type: string
+      shift_label:
+        description: 'Shift identifier (e.g., 05:30_IST, 11:30_IST, 17:00_IST, 23:30_IST, manual)'
+        required: false
+        default: 'manual'
+        type: string
+
+concurrency:
+  group: demo-chain-collector
+  cancel-in-progress: false
+
+jobs:
+  collect-and-upload:
+    runs-on: ubuntu-latest
+    timeout-minutes: 345
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          cache-dependency-glob: "uv.lock"
+
+      - name: Set up Python & dependencies
+        run: |
+          uv python install
+          uv sync --frozen
+
+      - name: Run Linting Checks
+        run: uv run ruff check .
+
+      - name: Run Test Suite
+        run: uv run pytest -v
+
+      - name: Run Demo Chain Collector & Upload to Drive
+        env:
+          APPS_SCRIPT_URL: ${{ secrets.APPS_SCRIPT_URL }}
+          APPS_SCRIPT_AUTH_TOKEN: ${{ secrets.APPS_SCRIPT_AUTH_TOKEN }}
+          DEMO_CHAIN_FOLDER_ID: ${{ secrets.DEMO_CHAIN_FOLDER_ID }}
+        run: |
+          echo "Starting shift: ${{ github.event.inputs.shift_label || 'manual' }}"
+          uv run python -m src.collector --duration-minutes "${{ github.event.inputs.duration_minutes || '300' }}"
