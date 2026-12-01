@@ -29,6 +29,7 @@ LOG_FILE = LOGS_DIR / "drive_monitor.log"
 JSONL_FILE = LOGS_DIR / "drive_monitor.jsonl"
 DEFAULT_REMOTE_PATH = "gdrive:00_MASTER_WORKSPACE/demo_option_chain"
 DEFAULT_TEMP_DIR = Path(tempfile.gettempdir()) / "delta_chain_monitor_tmp"
+SUBPROCESS_FLAGS = 0x08000000 if sys.platform == "win32" else 0  # CREATE_NO_WINDOW
 
 CRITICAL_COLUMNS: tuple[str, ...] = (
     "timestamp_ist",
@@ -117,6 +118,7 @@ def list_remote_parquet_files(
             text=True,
             timeout=timeout_sec,
             check=False,
+            creationflags=SUBPROCESS_FLAGS,
         )
     except subprocess.TimeoutExpired as exc:
         raise RuntimeError(
@@ -164,6 +166,7 @@ def download_single_parquet(
             text=True,
             timeout=timeout_sec,
             check=False,
+            creationflags=SUBPROCESS_FLAGS,
         )
     except subprocess.TimeoutExpired as exc:
         raise RuntimeError(

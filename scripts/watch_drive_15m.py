@@ -30,6 +30,7 @@ CHECKER_SCRIPT = PROJECT_ROOT / "scripts" / "check_drive_shifts.py"
 DEFAULT_REMOTE_PATH = "gdrive:00_MASTER_WORKSPACE/demo_option_chain"
 
 MAX_LOCK_AGE_SEC = 900  # 15 minutes max lock age before treating as stale
+SUBPROCESS_FLAGS = 0x08000000 if sys.platform == "win32" else 0  # CREATE_NO_WINDOW
 
 logger = logging.getLogger("watch_drive_15m")
 
@@ -143,6 +144,7 @@ def scan_remote_for_new_files(
             text=True,
             timeout=timeout_sec,
             check=False,
+            creationflags=SUBPROCESS_FLAGS,
         )
     except subprocess.TimeoutExpired:
         logger.warning("rclone lsjson timed out after %ds; skipping check.", timeout_sec)
@@ -195,7 +197,7 @@ def run_watcher(remote_path: str = DEFAULT_REMOTE_PATH) -> int:
         )
 
         cmd = [sys.executable, str(CHECKER_SCRIPT), "--remote", remote_path]
-        proc = subprocess.run(cmd, check=False)
+        proc = subprocess.run(cmd, check=False, creationflags=SUBPROCESS_FLAGS)
         logger.info("check_drive_shifts.py finished with return code %d.", proc.returncode)
         return proc.returncode
 
