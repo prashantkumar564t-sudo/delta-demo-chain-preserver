@@ -92,3 +92,16 @@
     - `demo_btc_eth_chain_20261129_1304_IST.parquet` (`75,790` bytes): 1,884 rows, 3 minutes, 9 expiries, 0 critical nulls -> `PASS`.
     - `demo_btc_eth_chain_20261129_1349_IST.parquet` (`79,834` bytes): 1,884 rows, 3 minutes, 9 expiries, 0 critical nulls -> `PASS`.
 - **Operational Rule:** `backtest` / `pihux-quant` remains strictly **ON HOLD**.
+
+## 2026-12-03 — Step 9: Forensic RCA & GAS Shift-Dispatcher Hardening
+- **Status:** Complete (Local patch verified; pending `clasp push` / Apps Script paste)
+- **Summary:**
+  - **Today's `17:00 IST` (`11:30 UTC`) Live Check:** Both `delta-demo-chain-preserver` (`47097353519`, `17:05:13 IST`) and `delta-liquidity-monitor` (`47097761426`, `17:07:45 IST`) fired cleanly and are `in_progress`.
+  - **RCA — Failed Run `46541610283` (`2026-12-01 00:00:57Z`):** Failed in `17s` at `uv run ruff check .` due to `EXE001` (shebang on non-executable `scripts/check_drive_shifts.py` & `scripts/watch_drive_15m.py`), already resolved in subsequent commits.
+  - **RCA — Missed `2026-12-02 17:00 IST` Shift:** `apps_script/trigger_shifts.gs` used a single-shot `UrlFetchApp.fetch` with zero retries on transient `5xx`/`429`/network errors and no tolerant shift-window fallback.
+  - **Patch Applied:**
+    - `apps_script/trigger_shifts.gs`: Added 3-attempt exponential-backoff HTTP retries (`MAX_DISPATCH_RETRIES = 3`, `2s`/`5s`), structured IST dispatch/error logging, `resolveShiftWindowIst()` + `dispatchCurrentIstShiftIfInWindow()` (`±35m` tolerant window), `GITHUB_PAT`/`GITHUB_TOKEN` + default owner/repo fallback, and `setupFourShiftTriggers()` alias.
+    - `.github/workflows/demo_chain_dispatch.yml`: Added `inputs.*` fallback guard matching `delta_1m_4shift_collector.yml`.
+- **Verified Checks:**
+  - `uv run ruff check .` -> **All checks passed!**
+  - `uv run pytest -v` -> **5 passed in 0.68s**.

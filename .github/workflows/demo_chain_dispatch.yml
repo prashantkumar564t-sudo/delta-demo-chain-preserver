@@ -50,5 +50,5 @@ jobs:
           APPS_SCRIPT_AUTH_TOKEN: ${{ secrets.APPS_SCRIPT_AUTH_TOKEN }}
           DEMO_CHAIN_FOLDER_ID: ${{ secrets.DEMO_CHAIN_FOLDER_ID }}
         run: |
-          echo "Starting shift: ${{ github.event.inputs.shift_label || 'manual' }}"
-          uv run python -m src.collector --duration-minutes "${{ github.event.inputs.duration_minutes || '300' }}"
+          echo "Starting shift: ${{ github.event.inputs.shift_label || inputs.shift_label || 'manual' }}"
+          uv run python -m src.collector --duration-minutes "${{ github.event.inputs.duration_minutes || inputs.duration_minutes || '300' }}"
