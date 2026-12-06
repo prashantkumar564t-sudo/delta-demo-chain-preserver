@@ -15,13 +15,17 @@ import pytest
 
 from src.collector import (
     PARQUET_SCHEMA,
+    PERP_SCHEMA_COLUMNS,
     SCHEMA_COLUMNS,
     deduplicate_rows,
     fetch_demo_tickers,
     normalize_option_rows,
+    normalize_perp_rows,
     run_collection,
     validate_parquet_with_duckdb,
+    validate_perp_parquet_with_duckdb,
     write_parquet,
+    write_perp_parquet,
 )
 from src.config import Settings
 from src.uploader import build_upload_payload, upload_parquet
@@ -63,10 +67,59 @@ def _sample_tickers() -> list[dict[str, Any]]:
             "greeks": {"delta": "0.42"},
         },
         {
+            "symbol": "C-XAUT-3800-081226",
+            "contract_type": "call_options",
+            "underlying_asset_symbol": "XAUT",
+            "strike_price": "3800",
+            "mark_price": "42.1",
+            "oi": "5.0",
+            "quotes": {
+                "best_bid": "41.5",
+                "best_ask": "43.0",
+                "bid_size": "20",
+                "ask_size": "20",
+                "mark_iv": "0.22",
+            },
+            "greeks": {"delta": "0.45"},
+        },
+        {
             "symbol": "BTCUSD",
             "contract_type": "perpetual_futures",
             "underlying_asset_symbol": "BTC",
             "strike_price": None,
+            "mark_price": "46077.0",
+            "spot_price": "46094.8",
+            "funding_rate": "0.01",
+            "oi": "2202.37",
+            "quotes": {
+                "best_bid": "46071.5",
+                "best_ask": "46072.0",
+                "bid_size": "22792",
+                "ask_size": "1826",
+            },
+        },
+        {
+            "symbol": "XAUTUSD",
+            "contract_type": "perpetual_futures",
+            "underlying_asset_symbol": "XAUT",
+            "strike_price": None,
+            "mark_price": "3768.7",
+            "spot_price": "3768.6",
+            "funding_rate": "0.01",
+            "oi": "1177.5",
+            "quotes": {
+                "best_bid": "3768.69",
+                "best_ask": "3768.71",
+                "bid_size": "100",
+                "ask_size": "100",
+            },
+        },
+        {
+            "symbol": "ADAUSD",
+            "contract_type": "perpetual_futures",
+            "underlying_asset_symbol": "ADA",
+            "strike_price": None,
+            "mark_price": "0.128",
         },
         {
             "symbol": "C-SOL-200-251226",
@@ -93,10 +146,10 @@ def _make_settings(tmp_path: Path) -> Settings:
 
 
 def test_normalize_option_rows_filters_and_maps_14_columns() -> None:
-    """Only BTC/ETH call_options & put_options should be mapped to the 14-col schema."""
+    """BTC/ETH/XAUT call_options & put_options should be mapped to the 14-col schema."""
     ts = "2026-11-29T12:00:00+05:30"
     rows = normalize_option_rows(_sample_tickers(), timestamp_ist=ts)
-    assert len(rows) == 2
+    assert len(rows) == 3
     assert tuple(rows[0].keys()) == SCHEMA_COLUMNS
     assert rows[0]["symbol"] == "P-BTC-80000-251226"
     assert rows[0]["underlying"] == "BTC"
@@ -106,6 +159,8 @@ def test_normalize_option_rows_filters_and_maps_14_columns() -> None:
     assert rows[0]["iv"] == 0.4132
     assert rows[1]["underlying"] == "ETH"
     assert rows[1]["option_type"] == "call_options"
+    assert rows[2]["underlying"] == "XAUT"
+    assert rows[2]["expiry"] == "2026-12-08"
 
 
 def test_fetch_demo_tickers_sends_unauthenticated_get(tmp_path: Path) -> None:
@@ -118,7 +173,7 @@ def test_fetch_demo_tickers_sends_unauthenticated_get(tmp_path: Path) -> None:
     with patch("src.collector.requests.get", return_value=mock_resp) as mock_get:
         result = fetch_demo_tickers(settings)
 
-    assert len(result) == 4
+    assert len(result) == 7
     called_headers = mock_get.call_args.kwargs["headers"]
     lower_keys = {k.lower() for k in called_headers}
     assert "authorization" not in lower_keys
@@ -142,9 +197,16 @@ def test_try_finally_flushes_and_validates_on_interruption(tmp_path: Path) -> No
     parquet_files = list(tmp_path.glob("demo_btc_eth_chain_*_IST.parquet"))
     assert len(parquet_files) == 1
     stats = validate_parquet_with_duckdb(parquet_files[0])
-    assert stats["rows"] == 2
+    assert stats["rows"] == 3
     assert stats["btc_rows"] == 1
     assert stats["eth_rows"] == 1
+    assert stats["xaut_rows"] == 1
+
+    perp_files = list(tmp_path.glob("demo_perp_1m_*_IST.parquet"))
+    assert len(perp_files) == 1
+    perp_stats = validate_perp_parquet_with_duckdb(perp_files[0])
+    assert perp_stats["rows"] == 2
+    assert perp_stats["distinct_symbols"] == 2
 
 
 def test_duckdb_validation_rejects_null_key(tmp_path: Path) -> None:
@@ -218,9 +280,29 @@ def test_uploader_gzip_base64_and_dry_run(tmp_path: Path) -> None:
         mock_post.return_value = mock_resp
 
         live_res = upload_parquet(
-            parquet_path, row_count=2, settings=settings, dry_run=False
+            parquet_path, row_count=3, settings=settings, dry_run=False
         )
         assert live_res["status"] == "UPLOADED"
         assert mock_post.call_count == 1
         sent_json = json.loads(mock_post.call_args.kwargs["data"])
         assert sent_json["files"][0]["subfolder"] == "demo_option_chain"
+
+
+def test_perp_normalization_parquet_and_validation(tmp_path: Path) -> None:
+    """Isolated Demo perpetual rows filter to target symbols and validate via DuckDB."""
+    ts = "2026-12-07T01:15:00+05:30"
+    perp_rows = normalize_perp_rows(_sample_tickers(), timestamp_ist=ts)
+    assert len(perp_rows) == 2
+    assert {r["symbol"] for r in perp_rows} == {"BTCUSD", "XAUTUSD"}
+    assert tuple(perp_rows[0].keys()) == PERP_SCHEMA_COLUMNS
+
+    perp_path = write_perp_parquet(perp_rows, tmp_path / "demo_perp_1m_20261207_0115_IST.parquet")
+    stats = validate_perp_parquet_with_duckdb(perp_path)
+    assert stats["rows"] == 2
+    assert stats["distinct_symbols"] == 2
+
+    # Non-positive mark_price must fail DuckDB validation
+    bad_rows = [dict(perp_rows[0], mark_price=0.0)]
+    bad_path = write_perp_parquet(bad_rows, tmp_path / "bad_perp.parquet")
+    with pytest.raises(ValueError, match="mark_price"):
+        validate_perp_parquet_with_duckdb(bad_path)

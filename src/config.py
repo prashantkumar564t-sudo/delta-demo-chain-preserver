@@ -14,7 +14,9 @@ DEFAULT_DEMO_TICKERS_URL = "https://cdn-ind.testnet.deltaex.org/v2/tickers"
 DEFAULT_SUBFOLDER = "demo_option_chain"
 
 ALLOWED_CONTRACT_TYPES = frozenset({"call_options", "put_options"})
-ALLOWED_UNDERLYINGS = frozenset({"BTC", "ETH"})
+ALLOWED_UNDERLYINGS = frozenset({"BTC", "ETH", "XAUT"})
+PERP_CONTRACT_TYPE = "perpetual_futures"
+DEMO_PERPETUAL_SYMBOLS: tuple[str, ...] = ("BTCUSD", "ETHUSD", "PAXGUSD", "XAUTUSD")
 
 
 def load_env_file(env_path: Path | None = None) -> None:

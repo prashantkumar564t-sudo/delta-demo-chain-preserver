@@ -19,7 +19,9 @@ import requests
 from src.config import (
     ALLOWED_CONTRACT_TYPES,
     ALLOWED_UNDERLYINGS,
+    DEMO_PERPETUAL_SYMBOLS,
     IST,
+    PERP_CONTRACT_TYPE,
     Settings,
     get_settings,
 )
@@ -65,6 +67,42 @@ PARQUET_SCHEMA = pa.schema(
         pa.field("ask_size", pa.float64(), nullable=True),
         pa.field("delta", pa.float64(), nullable=True),
         pa.field("iv", pa.float64(), nullable=True),
+        pa.field("oi", pa.float64(), nullable=True),
+    ]
+)
+
+PERP_SCHEMA_COLUMNS: tuple[str, ...] = (
+    "timestamp_ist",
+    "symbol",
+    "underlying",
+    "mark_price",
+    "spot_price",
+    "best_bid",
+    "best_ask",
+    "bid_size",
+    "ask_size",
+    "funding_rate",
+    "oi",
+)
+
+PERP_NON_NULL_COLUMNS: tuple[str, ...] = (
+    "timestamp_ist",
+    "symbol",
+    "underlying",
+)
+
+PERP_PARQUET_SCHEMA = pa.schema(
+    [
+        pa.field("timestamp_ist", pa.string(), nullable=False),
+        pa.field("symbol", pa.string(), nullable=False),
+        pa.field("underlying", pa.string(), nullable=False),
+        pa.field("mark_price", pa.float64(), nullable=True),
+        pa.field("spot_price", pa.float64(), nullable=True),
+        pa.field("best_bid", pa.float64(), nullable=True),
+        pa.field("best_ask", pa.float64(), nullable=True),
+        pa.field("bid_size", pa.float64(), nullable=True),
+        pa.field("ask_size", pa.float64(), nullable=True),
+        pa.field("funding_rate", pa.float64(), nullable=True),
         pa.field("oi", pa.float64(), nullable=True),
     ]
 )
@@ -200,6 +238,43 @@ def normalize_option_rows(
     return rows
 
 
+def normalize_perp_rows(
+    tickers: list[dict[str, Any]],
+    timestamp_ist: str,
+) -> list[dict[str, Any]]:
+    """Filter target Demo perpetual_futures contracts and map to the 11-column schema."""
+    allowed_perps = frozenset(DEMO_PERPETUAL_SYMBOLS)
+    rows: list[dict[str, Any]] = []
+    for item in tickers:
+        if item.get("contract_type") != PERP_CONTRACT_TYPE:
+            continue
+        symbol = str(item.get("symbol", "")).strip()
+        if symbol not in allowed_perps:
+            continue
+
+        quotes = item.get("quotes") or {}
+        underlying = str(item.get("underlying_asset_symbol") or symbol.replace("USD", "")).strip()
+        oi_val = _to_float(
+            item.get("oi") if item.get("oi") is not None else item.get("open_interest")
+        )
+        rows.append(
+            {
+                "timestamp_ist": timestamp_ist,
+                "symbol": symbol,
+                "underlying": underlying,
+                "mark_price": _to_float(item.get("mark_price")),
+                "spot_price": _to_float(item.get("spot_price")),
+                "best_bid": _to_float(quotes.get("best_bid")),
+                "best_ask": _to_float(quotes.get("best_ask")),
+                "bid_size": _to_float(quotes.get("bid_size")),
+                "ask_size": _to_float(quotes.get("ask_size")),
+                "funding_rate": _to_float(item.get("funding_rate")),
+                "oi": oi_val,
+            }
+        )
+    return rows
+
+
 def deduplicate_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Deduplicate buffered rows by (timestamp_ist, symbol) preserving order."""
     seen: set[tuple[str, str]] = set()
@@ -217,6 +292,15 @@ def write_parquet(rows: list[dict[str, Any]], output_path: Path) -> Path:
     output_path.parent.mkdir(parents=True, exist_ok=True)
     columns = {col: [row[col] for row in rows] for col in SCHEMA_COLUMNS}
     table = pa.table(columns, schema=PARQUET_SCHEMA)
+    pq.write_table(table, output_path, compression="snappy")
+    return output_path
+
+
+def write_perp_parquet(rows: list[dict[str, Any]], output_path: Path) -> Path:
+    """Write Demo perpetual snapshot rows to an isolated Snappy-compressed Parquet file."""
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    columns = {col: [row[col] for row in rows] for col in PERP_SCHEMA_COLUMNS}
+    table = pa.table(columns, schema=PERP_PARQUET_SCHEMA)
     pq.write_table(table, output_path, compression="snappy")
     return output_path
 
@@ -246,6 +330,7 @@ def validate_parquet_with_duckdb(parquet_path: Path) -> dict[str, Any]:
             f"SELECT COUNT(*), COUNT(DISTINCT timestamp_ist), "
             f"SUM(CASE WHEN underlying = 'BTC' THEN 1 ELSE 0 END), "
             f"SUM(CASE WHEN underlying = 'ETH' THEN 1 ELSE 0 END), "
+            f"SUM(CASE WHEN underlying = 'XAUT' THEN 1 ELSE 0 END), "
             f"{null_checks} "
             f"FROM read_parquet('{path_literal}')"
         ).fetchone()
@@ -257,7 +342,7 @@ def validate_parquet_with_duckdb(parquet_path: Path) -> dict[str, Any]:
             raise ValueError(f"Parquet file has 0 rows: {parquet_path}")
 
         for idx, col in enumerate(NON_NULL_COLUMNS):
-            null_count = int(stats_row[4 + idx])
+            null_count = int(stats_row[5 + idx])
             if null_count > 0:
                 raise ValueError(
                     f"Null constraint violated on '{col}': {null_count} nulls"
@@ -268,6 +353,61 @@ def validate_parquet_with_duckdb(parquet_path: Path) -> dict[str, Any]:
             "distinct_timestamps": int(stats_row[1]),
             "btc_rows": int(stats_row[2]),
             "eth_rows": int(stats_row[3]),
+            "xaut_rows": int(stats_row[4]),
+        }
+    finally:
+        con.close()
+
+
+def validate_perp_parquet_with_duckdb(parquet_path: Path) -> dict[str, Any]:
+    """Validate isolated Demo perpetual Parquet readability, schema, keys, and positive prices."""
+    if not parquet_path.is_file():
+        raise FileNotFoundError(f"Perp Parquet file missing: {parquet_path}")
+
+    path_literal = str(parquet_path).replace("'", "''")
+    con = duckdb.connect(database=":memory:")
+    try:
+        desc_rows = con.execute(
+            f"DESCRIBE SELECT * FROM read_parquet('{path_literal}')"
+        ).fetchall()
+        actual_cols = tuple(r[0] for r in desc_rows)
+        if actual_cols != PERP_SCHEMA_COLUMNS:
+            raise ValueError(
+                f"Perp schema mismatch: expected {PERP_SCHEMA_COLUMNS}, got {actual_cols}"
+            )
+
+        null_checks = ", ".join(
+            f"SUM(CASE WHEN {col} IS NULL THEN 1 ELSE 0 END)"
+            for col in PERP_NON_NULL_COLUMNS
+        )
+        stats_row = con.execute(
+            f"SELECT COUNT(*), COUNT(DISTINCT timestamp_ist), COUNT(DISTINCT symbol), "
+            f"SUM(CASE WHEN mark_price IS NULL OR mark_price <= 0 THEN 1 ELSE 0 END), "
+            f"{null_checks} "
+            f"FROM read_parquet('{path_literal}')"
+        ).fetchone()
+        if stats_row is None:
+            raise ValueError("DuckDB perp validation query returned no stats.")
+
+        row_count = int(stats_row[0])
+        if row_count <= 0:
+            raise ValueError(f"Perp Parquet file has 0 rows: {parquet_path}")
+
+        bad_prices = int(stats_row[3])
+        if bad_prices > 0:
+            raise ValueError(f"Invalid non-positive/null mark_price count: {bad_prices}")
+
+        for idx, col in enumerate(PERP_NON_NULL_COLUMNS):
+            null_count = int(stats_row[4 + idx])
+            if null_count > 0:
+                raise ValueError(
+                    f"Perp null constraint violated on '{col}': {null_count} nulls"
+                )
+
+        return {
+            "rows": row_count,
+            "distinct_timestamps": int(stats_row[1]),
+            "distinct_symbols": int(stats_row[2]),
         }
     finally:
         con.close()
@@ -284,8 +424,11 @@ def run_collection(
     end_time = shift_start + timedelta(minutes=duration_minutes)
     filename = f"demo_btc_eth_chain_{shift_start.strftime('%Y%m%d_%H%M')}_IST.parquet"
     output_path = cfg.data_dir / filename
+    perp_filename = f"demo_perp_1m_{shift_start.strftime('%Y%m%d_%H%M')}_IST.parquet"
+    perp_output_path = cfg.data_dir / perp_filename
 
     buffer: list[dict[str, Any]] = []
+    perp_buffer: list[dict[str, Any]] = []
     stop_requested = False
 
     def _handle_signal(signum: int, _frame: Any) -> None:
@@ -316,11 +459,14 @@ def run_collection(
             try:
                 tickers = fetch_demo_tickers(cfg)
                 rows = normalize_option_rows(tickers, timestamp_ist=poll_iso)
+                perp_rows = normalize_perp_rows(tickers, timestamp_ist=poll_iso)
                 buffer.extend(rows)
+                perp_buffer.extend(perp_rows)
                 logger.info(
-                    "Poll @ %s | fetched=%d options | buffered=%d",
+                    "Poll @ %s | fetched=%d options (%d perps) | buffered=%d opts",
                     poll_iso,
                     len(rows),
+                    len(perp_rows),
                     len(buffer),
                 )
             except Exception:
@@ -359,6 +505,21 @@ def run_collection(
                 "validation": stats,
                 "upload": upload_result,
             }
+
+        deduped_perp = deduplicate_rows(perp_buffer)
+        if deduped_perp:
+            write_perp_parquet(deduped_perp, perp_output_path)
+            perp_stats = validate_perp_parquet_with_duckdb(perp_output_path)
+            logger.info("DuckDB perp validation PASS: %s", perp_stats)
+            perp_upload_result = upload_parquet(
+                parquet_path=perp_output_path,
+                row_count=perp_stats["rows"],
+                settings=cfg,
+                dry_run=dry_run,
+            )
+            result["perp_output_path"] = str(perp_output_path)
+            result["perp_validation"] = perp_stats
+            result["perp_upload"] = perp_upload_result
     return result
 
 
