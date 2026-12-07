@@ -21,3 +21,7 @@ __pycache__/
 .ruff_cache/
 data/
 !data/.gitkeep
+# Added by git_fleet_sync.py hygiene guard
+*.db-wal
+*.db-shm
+*.csv.gz

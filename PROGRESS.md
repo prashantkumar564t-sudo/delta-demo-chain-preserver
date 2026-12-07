@@ -105,3 +105,103 @@
 - **Verified Checks:**
   - `uv run ruff check .` -> **All checks passed!**
   - `uv run pytest -v` -> **5 passed in 0.68s**.
+
+## 2026-12-03 — Step 10: Local Bronze Download & Silver Consolidation (`demo_delta_chain_consolidated.parquet`)
+- **Status:** Complete (Google Drive left 100% untouched)
+- **Summary:**
+  - Downloaded all `11` remote Parquet files (`42.900 MiB`) from `gdrive:00_MASTER_WORKSPACE/demo_option_chain/` to `data/bronze_drive/` and verified via `rclone check --one-way --size-only` (`11 matching files, 0 differences`).
+  - Profiled via DuckDB: separated `3` 2-minute smoke tests (`5,685` rows) from `8` full 5-hour shifts (`1,427,503` rows; `1,433,188` combined).
+  - Consolidated all `8` full shifts into `data/silver_consolidated/demo_delta_chain_consolidated.parquet` (Snappy, `38,980,156` bytes / `37.17 MiB`), deduplicated by `(timestamp_ist, symbol)` and sorted chronologically.
+- **Verified Integrity:**
+  - **Schema:** 14 locked columns (`timestamp_ist`, `symbol`, `underlying`, `option_type`, `strike_price`, `expiry`, `mark_price`, `best_bid`, `best_ask`, `bid_size`, `ask_size`, `delta`, `iv`, `oi`).
+  - **Coverage:** `1,427,503` rows, `2,408` distinct timestamps (`2026-12-01T11:31:01+05:30` -> `2026-12-03T16:31:00+05:30` IST / `06:01:01Z` -> `11:01:00Z`), `885` symbols, `10` expiries (`BTC`: `804,035`, `ETH`: `623,468`).
+  - **Quality:** `0` duplicate `(timestamp_ist, symbol)` keys; `0` nulls in `timestamp_ist`, `symbol`, `underlying`, `option_type`, `strike_price`, `mark_price`, `iv`, `delta`, `oi` (`best_bid`: `443,887` nulls, `best_ask`: `446,822` nulls on illiquid/unquoted strikes).
+
+## 2026-12-03 — Step 11: Day-Wise IST Timeline Audit & Daily Silver Partitions (`data/silver_daily/`)
+- **Status:** Complete (Source `demo_delta_chain_consolidated.parquet` untouched)
+- **Summary:**
+  - Split `demo_delta_chain_consolidated.parquet` into 3 IST-date Snappy Parquet files under `data/silver_daily/` (sorted by `timestamp_ist, symbol`), verified exact total `1,427,503` rows (`0` dropped/duplicated) and exact min/max IST bounds:
+    - `demo_delta_chain_2026-12-01_IST.parquet`: `393,022` rows (`10.69 MiB`), `11:31:01 -> 23:59:00 IST` (`633` active min)
+    - `demo_delta_chain_2026-12-02_IST.parquet`: `529,393` rows (`14.10 MiB`), `00:00:00 -> 23:59:00 IST` (`903` active min; `418m` gap after S3 due to missed `17:00 IST` shift)
+    - `demo_delta_chain_2026-12-03_IST.parquet`: `505,088` rows (`12.44 MiB`), `00:00:00 -> 16:31:00 IST` (`872` active min)
+
+## 2026-12-03 — Step 12: Read-Only DuckDB 0DTE Session Quantitative Analysis
+- **Status:** Complete (Source `data/silver_daily/*.parquet` untouched)
+- **Summary:**
+  - Computed session-by-session (`S1`–`S4`) 0DTE metrics for `BTC` & `ETH` across ATM (`0.40–0.60`), 20D (`0.15–0.25`), and 10D (`0.07–0.13`) delta buckets with `17:30 IST` (`12:00 UTC`) expiry roll and Call-Put parity synthetic spot.
+  - Exported structured reports to `reports/demo_0dte_session_analysis.md` and `reports/demo_0dte_session_analysis.csv`.
+
+## 2026-12-03 — Step 13: Orderbook Level-1 Liquidity & Mark-Price Slippage EDA
+- **Status:** Complete (Read-only over `data/silver_daily/*.parquet`)
+- **Summary:**
+  - Profiled Level-1 quote availability, executable `ask_size`/`bid_size` (in `0.001 BTC` / `0.01 ETH` lots), Buy/Sell slippage vs `mark_price`, quote flickers, and `>2x` median spikes across `BTC` & `ETH` 0DTE buckets (`ATM`, `20D`, `10D`, `5D`).
+  - Exported full statistical tables to `reports/demo_orderbook_liquidity_slippage_eda.md` and `reports/demo_orderbook_liquidity_slippage_eda.csv`.
+
+## 2026-12-03 — Step 14: Calm Regime Executable Lot Capacity & Order Placement Mechanics EDA
+- **Status:** Complete (Read-only over `data/silver_daily/*.parquet`)
+- **Summary:**
+  - Classified `2,408` 0DTE minutes into Calm vs Volatile regimes (`BTC`: `1,546` Calm / `862` Volatile; `ETH`: `1,715` Calm / `693` Volatile).
+  - Computed `min`/`p01`/`p05`/`p10`/`p50` single-leg and paired `LEAST(CE, PE)` lot capacities, quote replenishment (`72%–90%` minute-over-minute refresh), safe lot tiers (`10% p01`, `25% p05`, `50% p10`), and `IOC/Market` vs `Post-Only Limit` savings.
+  - Exported full tables to `reports/demo_lot_capacity_deep_stats.md` and `reports/demo_lot_capacity_deep_stats.csv`.
+
+## 2026-12-03 — Step 15: Near-ATM (`ATM`–`ATM 3`) Strike Ladder & Hour-by-Hour IST Liquidity EDA
+- **Status:** Complete (Read-only over `data/silver_daily/*.parquet`)
+- **Summary:**
+  - Ranked active 0DTE strikes by Call-Put parity ATM step (`ATM`, `ATM 1`, `ATM 2`, `ATM 3` across `OTM-k`, `ITM-k`, and `COMBINED`), comparing `ALL` vs `CALM` regimes and full 24-hour IST liquidity (`00:00–23:00 IST`).
+  - Exported reports to `reports/demo_atm_ladder_hourly_liquidity.md`, `reports/demo_atm_ladder_hourly_liquidity.csv`, and `reports/demo_atm_ladder_part_a.csv`.
+
+## 2026-12-03 — Step 16: Institutional Quantitative Microstructure Research Report (Demo Delta)
+- **Status:** Complete (Read-only over `data/silver_daily/*.parquet`; zero strategy/PnL simulation)
+- **Summary:**
+  - Generated 6-section publication-grade report `reports/DEMO_DELTA_QUANT_RESEARCH_REPORT.md` (`11,258` bytes) + supporting CSV/JSON tables under `reports/demo_quant_report_tables/`.
+  - Covered dataset integrity (`1,427,503` rows, `2,408` min), synthetic spot return distributions (`1m/5m/15m/60m`), ACF & Variance Ratios (`VR(5)`, `VR(15)`), IV term structure & skew, intraday VRP (`ATM IV - Fwd 60m RV`), final-3h Gamma/Theta decay, and Level-1 orderbook depth.
+
+## 2026-12-03 — Step 17: Stat Analysis #1/6 — OI Flow, PCR & Max-Pain Pinning (Demo Delta)
+- **Status:** Complete (Read-only over `data/silver_daily/*.parquet`)
+- **Summary:**
+  - Computed `oi` concentration & `1m/15m/60m` turnover across `ATM`–`ATM 3` & `20D`–`5D`, `FULL_PCR` & `15M_DPCR` forward spot return asymmetry (`+15m/+30m/+60m`), and `Max-Pain` / Peak OI wall convergence (`EARLIER` vs `FINAL_3H`).
+  - Saved `reports/demo_stat_01_oi_maxpain_analysis.md` and `reports/demo_quant_report_tables/stat_01_*.csv`.
+
+## 2026-12-03 — Step 18: Stat Analysis #2/6 — Compression-to-Explosion Markov & IV Lead-Lag
+- **Status:** Complete (Read-only over `data/silver_daily/*.parquet`)
+- **Summary:**
+  - Computed `15m`/`30m` Markov transition matrices (`S0` Squeeze / `S1` Calm / `S2` Expansion), `S0` streak explosion hazards, `-30m` to `+15m` IV/Skew/TermSpread lead-lag correlations, `ΔATM_IV >= +2.0` breakout lift (`1.34x` on `ETH`), and hourly IST explosion hazard rates.
+  - Saved `reports/demo_stat_02_compression_explosion.md` and `reports/demo_quant_report_tables/stat_02_*.csv`.
+
+## 2026-12-03 — Step 19: Stat Analysis #3/6 — MFE vs. MAE Price-Path Excursion Geometry
+- **Status:** Complete (Read-only over `data/silver_daily/*.parquet`; zero strategy/PnL simulation)
+- **Summary:**
+  - Tracked fixed `0-DTE` `ATM`, `ATM 1`, and `ATM 2` `(CE, PE)` baskets over `+15m/+30m/+60m/+120m` (`All` vs `Calm`) strictly before the `17:30 IST` expiry roll for both Mark (`MFE_mark` vs `MAE_mark`) and Executable (`Bid_0` vs `Ask_tau`) paths.
+  - Computed `Calm` first-passage touch rates (`-15%`/`-25%` before `+50%`/`+75%`) and ranked `00:00–23:00 IST` hours (`+60m` `ATM` & `ATM 1`) by `Asym_mark` and `P(MFE_exec > 0)`.
+  - Saved `reports/demo_stat_03_mfe_mae_geometry.md` and `reports/demo_quant_report_tables/stat_03_*.csv`.
+
+## 2026-12-03 — Step 20: Stat Analysis #4/6 — Orderbook Size Imbalance & Quote-Drop Shocks
+- **Status:** Complete (Read-only over `data/silver_daily/*.parquet`; zero strategy/PnL simulation)
+- **Summary:**
+  - Computed `OBI` & `CE_OBI - PE_OBI` distributions (`Calm` vs `Volatile`), `+1m/+5m/+15m` forward spot/mark correlations & decile spreads (`<=p10` vs `p25-p75` vs `>=p90`), `>=30%`/`>=50%` 1m quote-drop replenishment latencies (`>=80%` recovery), `+1m/+5m/+15m` spread-widening/dropout/IV-spike lift, and 24-hour IST shock frequency.
+  - Saved `reports/demo_stat_04_orderbook_imbalance_shocks.md` and `reports/demo_quant_report_tables/stat_04_*.csv`.
+
+## 2026-12-03 — Step 21: Stat Analysis #5/6 — BTC vs. ETH Cross-Asset Lead-Lag & IV Spread Dynamics
+- **Status:** Complete (Read-only over `data/silver_daily/*.parquet`; zero strategy/PnL simulation)
+- **Summary:**
+  - Computed `-15m` to `+15m` synchronized spot return cross-correlations (`1m` & `5m` across `All`/`Calm`/`Volatile`), bidirectional impulse-response (`|BTC 5m|>=0.30%` & `|ETH 5m|>=0.40%`), `ETH - BTC` `0-DTE ATM IV` spread distributions & mean-reversion (`>=p90` vs `<=p10` at `+15m/+30m/+60m`), `15m ΔATM_IV` lead-lag, and `BTC -> ETH` spread/depth-shock spillover (`+0m/+1m/+5m`).
+  - Saved `reports/demo_stat_05_btc_eth_lead_lag.md` and `reports/demo_quant_report_tables/stat_05_*.csv`.
+
+## 2026-12-03 — Step 22: Stat Analysis #6/6 — Strike Convexity Kinks & Term-Structure Backwardation
+- **Status:** Complete (Read-only over `data/silver_daily/*.parquet`; zero strategy/PnL simulation)
+- **Summary:**
+  - Audited `0-DTE` equal-step strike-to-strike `IV_Kink`, `Fly_Mark < 0` vs `Fly_Exec > 0`, and `|IV_Kink| >= p95` reversion (`+1m/+5m/+15m`) across `ATM`–`ATM 3`.
+  - Computed `0-DTE` vs `1-DTE` `Term_Spread` distributions (`All`/`Calm`/`Volatile` & 24h IST) and backwardation crush (`Term >= +3.0 vp` & `>= p90` at `+15m/+30m/+60m/+120m` split by forward spot path).
+  - Saved `reports/demo_stat_06_convexity_term_structure.md` and `reports/demo_quant_report_tables/stat_06_*.csv`.
+
+## 2026-12-03 — Step 23: Master Demo Delta Edge Synthesis
+- **Status:** Complete (Read-only synthesis of `DEMO_DELTA_QUANT_RESEARCH_REPORT.md` and `demo_stat_01`–`demo_stat_06`)
+- **Summary:**
+  - Consolidated all 6 statistical pillars into `reports/MASTER_DEMO_DELTA_EDGE_SYNTHESIS.md` (`110` lines), including the Unified 6-Pillar Statistical Edge Matrix, 24-hour IST Execution & Hazard Map (`ATM`, `ATM 1`, `ATM 2`), and Exact Quantitative Pre-Trade Microstructure Gates (`Regime`, `Term_Spread`, `1m Depth-Drop`, `L1 Lot Cap`, `BTC -> ETH Spillover Guard`).
+
+## 2026-12-03 — Step 24: Drive Deliverable Sync & Master Workspace Registry Update
+- **Status:** Complete (`google-drive-ops` `rclone` dry-run gated + `rclone check` verified; `0` secrets)
+- **Summary:**
+  - Ran `rg` secret scan on `reports/` and `PROGRESS.md` (`0` violations).
+  - Synced all `reports/` (`*.md`, `*.csv`, `demo_quant_report_tables/*`) and `PROGRESS.md` (excluding `.parquet`) to `gdrive:00_MASTER_WORKSPACE/01_PROJECTS/crypto_quant/delta-demo-chain-preserver/`.
+  - Updated local & Drive Master Workspace Registry (`00_MASTER_INDEX.md` and `All_Project_Information.csv` -> `gdrive:00_MASTER_WORKSPACE/All_Project_Information.csv`).
